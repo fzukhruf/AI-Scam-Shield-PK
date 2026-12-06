@@ -4,42 +4,69 @@ st.set_page_config(
     page_icon="🛡",
     layout="wide"
 )
+
 st.markdown("""
 <style>
-
 .stApp {
-    background-color: #f0f4f8;
+    background: linear-gradient(135deg, #eaf4ff, #f7f0ff, #ffffff);
+    color: #172554;
 }
 
 h1 {
-    color: #123456;
+    color: #172554 !important;
     text-align: center;
-    font-weight: bold;
+    font-weight: 900 !important;
 }
 
-h2, h3 {
-    color: #123456;
+h2, h3, h4 {
+    color: #1e40af !important;
+    font-weight: 800 !important;
+}
+
+p, label, li, .stMarkdown {
+    color: #243b63;
 }
 
 [data-testid="stSidebar"] {
-    background-color: #dce8f2;
+    background: linear-gradient(180deg, #dbeafe, #ede9fe);
 }
 
-.stButton>button {
-    background-color: #123456;
-    color: white;
-    border-radius: 8px;
+.stButton > button {
+    background: linear-gradient(90deg, #2563eb, #7c3aed);
+    color: white !important;
     border: none;
+    border-radius: 12px;
+    font-weight: bold;
+    padding: 10px 20px;
 }
 
-.stButton>button:hover {
-    background-color: #245b85;
-    color: white;
+.stButton > button:hover {
+    background: linear-gradient(90deg, #1d4ed8, #6d28d9);
+    color: white !important;
+    transform: scale(1.02);
+}
+
+[data-testid="stMetric"] {
+    background: white;
+    padding: 18px;
+    border-radius: 14px;
+    border: 1px solid #bfdbfe;
+    box-shadow: 0 3px 12px #cbd5e1;
+}
+
+[data-testid="stAlert"] {
+    border-radius: 12px;
+}
+
+.stTextInput input, .stTextArea textarea {
+    background-color: white;
+    color: #172554;
+    border: 1px solid #93c5fd;
+    border-radius: 10px;
 }
 
 </style>
 """, unsafe_allow_html=True)
-
 # Sidebar
 st.sidebar.title("🛡️ Scam Shield")
 st.sidebar.write("Navigation")
