@@ -65,6 +65,34 @@ p, label, li, .stMarkdown {
     border-radius: 10px;
 }
 
+/* Make all text clearly visible */
+.stApp,
+.stApp p,
+.stApp label,
+.stApp span,
+.stMarkdown,
+.stMetric,
+.stAlert,
+[data-testid="stMarkdownContainer"] p,
+[data-testid="stMetricValue"],
+[data-testid="stMetricLabel"] {
+    color: #172554 !important;
+    opacity: 1 !important;
+    filter: none !important;
+}
+
+/* Input text visibility */
+input, textarea {
+    color: #172554 !important;
+    background-color: #ffffff !important;
+    opacity: 1 !important;
+}
+
+/* Detected keywords */
+.stSuccess, .stWarning, .stError, .stInfo {
+    font-weight: 600 !important;
+}
+
 </style>
 """, unsafe_allow_html=True)
 # Sidebar
