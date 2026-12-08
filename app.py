@@ -8,61 +8,44 @@ st.set_page_config(
 st.markdown("""
 <style>
 .stApp {
-    background: linear-gradient(135deg, #eaf4ff, #f7f0ff, #ffffff);
-    color: #172554;
+    background-color: #F3F6FB;
 }
 
-h1 {
-    color: #172554 !important;
-    text-align: center;
-    font-weight: 900 !important;
+h1, h2, h3 {
+    color: #17365D !important;
+    font-weight: 700;
 }
 
-h2, h3, h4 {
-    color: #1e40af !important;
-    font-weight: 800 !important;
-}
-
-p, label, li, .stMarkdown {
-    color: #243b63;
+p, label, span {
+    color: #263B50;
 }
 
 [data-testid="stSidebar"] {
-    background: linear-gradient(180deg, #dbeafe, #ede9fe);
+    background-color: #E5EDF7;
 }
 
 .stButton > button {
-    background: linear-gradient(90deg, #2563eb, #7c3aed);
-    color: white !important;
-    border: none;
-    border-radius: 12px;
-    font-weight: bold;
-    padding: 10px 20px;
+    background-color: #FFFFFF !important;
+    color: #17365D !important;
+    border: 1px solid #C7D5E5 !important;
+    border-radius: 12px !important;
+    padding: 12px 16px !important;
+    font-weight: 600 !important;
+    min-height: 48px;
+    box-shadow: 0 2px 6px rgba(20,50,80,0.08);
 }
 
 .stButton > button:hover {
-    background: linear-gradient(90deg, #1d4ed8, #6d28d9);
-    color: white !important;
-    transform: scale(1.02);
+    background-color: #DCEAFF !important;
+    color: #123456 !important;
+    border: 1px solid #3976B9 !important;
 }
 
 [data-testid="stMetric"] {
-    background: white;
-    padding: 18px;
-    border-radius: 14px;
-    border: 1px solid #bfdbfe;
-    box-shadow: 0 3px 12px #cbd5e1;
-}
-
-[data-testid="stAlert"] {
-    border-radius: 12px;
-}
-
-.stTextInput input, .stTextArea textarea {
     background-color: white;
-    color: #172554;
-    border: 1px solid #93c5fd;
-    border-radius: 10px;
+    padding: 20px;
+    border-radius: 12px;
+    border: 1px solid #DCE5EF;
 }
 
 </style>
