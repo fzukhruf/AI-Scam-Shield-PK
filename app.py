@@ -1,55 +1,23 @@
 import streamlit as st
-st.set_page_config(
-    page_title="AI Scam Shield PK",
-    page_icon="🛡",
-    layout="wide"
-)
-
 st.markdown("""
 <style>
-.stApp {
-    background-color: #F3F6FB;
+/* Feature cards ka text light karne ke liye */
+div.stButton > button,
+div.stButton > button p,
+div.stButton > button span,
+div.stButton > button div {
+    color: #FFFFFF !important;
 }
 
-h1, h2, h3 {
-    color: #17365D !important;
-    font-weight: 700;
+/* Hover par thoda highlight */
+div.stButton > button:hover,
+div.stButton > button:hover p {
+    color: #FFFFFF !important;
+    border-color: #4DA3FF !important;
 }
-
-p, label, span {
-    color: #263B50;
-}
-
-[data-testid="stSidebar"] {
-    background-color: #E5EDF7;
-}
-
-.stButton > button {
-    background-color: #FFFFFF !important;
-    color: #17365D !important;
-    border: 1px solid #C7D5E5 !important;
-    border-radius: 12px !important;
-    padding: 12px 16px !important;
-    font-weight: 600 !important;
-    min-height: 48px;
-    box-shadow: 0 2px 6px rgba(20,50,80,0.08);
-}
-
-.stButton > button:hover {
-    background-color: #DCEAFF !important;
-    color: #123456 !important;
-    border: 1px solid #3976B9 !important;
-}
-
-[data-testid="stMetric"] {
-    background-color: white;
-    padding: 20px;
-    border-radius: 12px;
-    border: 1px solid #DCE5EF;
-}
-
 </style>
 """, unsafe_allow_html=True)
+
 # Sidebar
 st.sidebar.title("🛡️ Scam Shield")
 st.sidebar.write("Navigation")
