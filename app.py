@@ -17,382 +17,538 @@ div.stButton > button:hover p {
 }
 </style>
 """, unsafe_allow_html=True)
+import re
+import os
+from datetime import datetime
+from urllib.parse import quote
 
+import pandas as pd
+import streamlit as st
+
+st.set_page_config(page_title="Scam Shield", page_icon="🛡️", layout="wide")
+
+REPORTS_FILE = "scam_reports.csv"
+CONTACTS_FILE = "trusted_contacts.csv"
+ADMIN_USER = "admin"
+ADMIN_PASSWORD = "admin123"  # apna password yahan badal lo
+
+# ------------------------------------------------------------------
+# CSS: original look (light page, light sidebar, dark navy cards, light text)
+# ------------------------------------------------------------------
+st.markdown("""
+<style>
+.stApp { background: #F4F7FC; }
+[data-testid="stSidebar"] { background: #E9EFFA; }
+.stApp h1, .stApp h2, .stApp h3, .stApp h4,
+.stApp label, .stApp p, .stApp li,
+[data-testid="stSidebar"] * { color: #1E293B; }
+
+/* Feature cards: dark navy + LIGHT text */
+.stApp .feature-card {
+    background: #1E293B;
+    border-radius: 10px;
+    padding: 20px 22px;
+    margin-bottom: 14px;
+    font-size: 18px;
+    font-weight: 500;
+}
+.stApp .feature-card, .stApp .feature-card * { color: #F8FAFC !important; }
+
+/* Metric cards */
+[data-testid="stMetric"] {
+    background: #FFFFFF; border: 1px solid #E2E8F0;
+    border-radius: 12px; padding: 18px 22px;
+}
+
+/* Welcome banner */
+.welcome-box {
+    background: #12372A; border-radius: 10px; padding: 16px 20px;
+    margin-top: 18px;
+}
+.stApp .welcome-box, .stApp .welcome-box * { color: #BBF7D0 !important; }
+
+/* Inputs */
+.stTextInput input, .stTextArea textarea {
+    background: #FFFFFF !important; color: #1E293B !important;
+}
+
+/* Buttons */
+div.stButton > button, div.stFormSubmitButton > button {
+    background: #1E293B; border-radius: 8px;
+}
+div.stButton > button *, div.stFormSubmitButton > button * { color: #FFFFFF !important; }
+
+/* Result boxes */
+.verdict { border-radius: 12px; padding: 18px 22px; margin: 12px 0; font-size: 22px; font-weight: 700; }
+.v-high { background: #FEE2E2; border: 1px solid #FCA5A5; }
+.v-med  { background: #FEF3C7; border: 1px solid #FCD34D; }
+.v-low  { background: #DCFCE7; border: 1px solid #86EFAC; }
+.stApp .v-high, .stApp .v-high * { color: #991B1B; }
+.stApp .v-med,  .stApp .v-med *  { color: #92400E; }
+.stApp .v-low,  .stApp .v-low *  { color: #166534; }
+
+.gauge { height: 18px; border-radius: 9px; position: relative; margin: 8px 0 18px 0;
+         background: linear-gradient(90deg, #22C55E 0%, #FACC15 45%, #EF4444 100%); }
+.gauge-marker { position: absolute; top: -5px; width: 6px; height: 28px;
+                background: #0F172A; border-radius: 3px; }
+</style>
+""", unsafe_allow_html=True)
+
+# ------------------------------------------------------------------
+# Detection engine
+# ------------------------------------------------------------------
+CATEGORIES = {
+    "Asks for sensitive info (PIN/OTP/CNIC/card)": (30, [
+        "pin", "otp", "cvv", "cnic", "password", "card number",
+        "account number", "atm", "bank details", "bank account"]),
+    "Urgency / threat": (20, [
+        "urgent", "abhi", "turant", "foran", "immediately", "24 ghantay",
+        "block", "freeze", "band ho", "giraftari", "today only", "sirf aaj",
+        "warna", "expire", "suspend", "last chance"]),
+    "Money demand": (20, [
+        "fee", "advance", "jama", "transfer", "easypaisa", "jazzcash",
+        "delivery charges", "processing fee", "security fee", "payment",
+        "pehle payment", "send money", "paisay bhej"]),
+    "Prize / lottery bait": (25, [
+        "congratulations", "inam", "lottery", "you have won", "free gift",
+        "prize", "lucky", "jeeta", "free iphone", "winner", "loan approve",
+        "selected", "select ho gayi"]),
+    "Fake authority": (15, [
+        "fia", "nadra", "bisp", "head office", "notice", "kyc",
+        "custom", "court", "police", "state bank"]),
+    "Too-good-to-be-true offer": (15, [
+        "90% off", "no experience", "ghar baithe", "roz rs", "daily payment",
+        "limited stock", "zaroorat nahi", "work from home", "earn daily",
+        "sirf mobile se", "50% off", "mega sale"]),
+    "Asks to click / login / verify": (15, [
+        "login", "verify", "click", "update your", "confirm your",
+        "re-activate", "reactivate"]),
+}
+SAFE_PHRASES = ["share na karein", "never share", "do not share",
+                "kisi ko na batayein", "helpline", "official website",
+                "official app", "careers page"]
+REAL_SIGNALS = ["deliver ho gaya", "dispatch ho gaya", "credit hue", "meeting",
+                "shukriya", "interview ka schedule", "cash on delivery",
+                "thank you", "aap ka order"]
+SUSPICIOUS_EXT = [".xyz", ".top", ".click", ".tk", ".gq", ".ml", ".cf", ".work", ".buzz", ".loan"]
+SHORTENERS = ["bit.ly", "tinyurl", "t.co", "goo.gl", "cutt.ly", "is.gd"]
+TRUSTED_DOMAINS = ["google.com", "wikipedia.org", "hbl.com", "daraz.pk", "amazon.com",
+                   "olx.com.pk", "linkedin.com", "rozee.pk", "indeed.com", "ubldigital.com",
+                   "meezanbank.com", "jazzcash.com.pk", "easypaisa.com.pk"]
+
+
+def level(score):
+    if score >= 60:
+        return "High"
+    if score >= 30:
+        return "Medium"
+    return "Low"
+
+
+def analyze_url(url):
+    u = url.lower().strip()
+    score, reasons = 0, []
+    host = re.sub(r"^https?://", "", u).split("/")[0].replace("www.", "")
+
+    if any(host == d or host.endswith("." + d) for d in TRUSTED_DOMAINS) and u.startswith("https://"):
+        return 0, ["Known trusted domain with HTTPS"]
+
+    for s in SHORTENERS:
+        if s in u:
+            score += 35
+            reasons.append(f"Shortened link ({s}), asli destination chhupi hui hai")
+            break
+    if u.startswith("http://"):
+        score += 20
+        reasons.append("Not using secure HTTPS")
+    for ext in SUSPICIOUS_EXT:
+        if host.endswith(ext) or ext + "/" in u or u.endswith(ext):
+            score += 30
+            reasons.append(f"Suspicious domain extension ({ext})")
+            break
+    if re.search(r"https?://\d{1,3}(\.\d{1,3}){3}", u):
+        score += 35
+        reasons.append("Uses an IP address instead of a domain name")
+    kws = ["login", "verify", "update", "secure", "account", "claim", "prize",
+           "free-gift", "bank", "pin", "otp", "pay", "sale", "offer", "kyc", "bonus"]
+    found = [k for k in kws if k in u]
+    if found:
+        score += min(len(found) * 10, 30)
+        reasons.append("Suspicious keywords: " + ", ".join(found))
+    for fake in ["paypa1", "g00gle", "faceb00k", "amaz0n", "faceb0ok"]:
+        if fake in u:
+            score += 30
+            reasons.append(f"Fake spelling detected ({fake})")
+    if host.count("-") >= 2:
+        score += 10
+        reasons.append("Too many hyphens in domain")
+    if host.count(".") >= 3:
+        score += 10
+        reasons.append("Too many subdomains")
+    return min(score, 100), reasons
+
+
+def analyze_text(text):
+    t = text.lower()
+    score, reasons = 0, []
+    for name, (weight, words) in CATEGORIES.items():
+        hits = [w for w in words if re.search(r"(?<![a-z])" + re.escape(w), t)]
+        if hits:
+            score += weight + 5 * (len(hits) - 1)
+            reasons.append(f"{name}: {', '.join(hits)}")
+
+    for u in re.findall(r"https?://\S+", t):
+        s, r = analyze_url(u.rstrip(".,"))
+        if s >= 30:
+            score += 25
+            reasons.append(f"Suspicious link inside message: {u}")
+
+    if re.search(r"rs\.?\s*[\d,]{3,}", t):
+        score += 10
+        reasons.append("Amount of money mentioned")
+
+    if any(p in t for p in SAFE_PHRASES):
+        score -= 40
+        reasons.append("Safety advice / official info found (lowers risk)")
+    elif any(p in t for p in REAL_SIGNALS):
+        score -= 10
+
+    return max(0, min(score, 100)), reasons
+
+
+# ------------------------------------------------------------------
+# Result display (score + FAKE / SUSPICIOUS / REAL verdict)
+# ------------------------------------------------------------------
+LABELS = {
+    "message": {"High": "🚨 FAKE / SCAM MESSAGE", "Medium": "⚠️ SUSPICIOUS MESSAGE", "Low": "✅ REAL / SAFE MESSAGE"},
+    "link": {"High": "🚨 FAKE / PHISHING LINK", "Medium": "⚠️ SUSPICIOUS LINK", "Low": "✅ LINK LOOKS SAFE"},
+    "contact": {"High": "🚨 FAKE CONTACT", "Medium": "⚠️ SUSPICIOUS CONTACT", "Low": "✅ CONTACT LOOKS REAL"},
+}
+CSS_CLASS = {"High": "v-high", "Medium": "v-med", "Low": "v-low"}
+
+
+def show_result(score, reasons, kind="message"):
+    lv = level(score)
+    st.markdown(
+        f'<div class="verdict {CSS_CLASS[lv]}">{LABELS[kind][lv]}<br>'
+        f'<span style="font-size:16px;font-weight:500;">Risk Score: {score}% | Risk Level: {lv}</span></div>',
+        unsafe_allow_html=True)
+    st.markdown(
+        f'<div class="gauge"><div class="gauge-marker" style="left:calc({score}% - 3px);"></div></div>',
+        unsafe_allow_html=True)
+    if reasons:
+        st.write("**Reasons / Warning signs:**")
+        for r in reasons:
+            st.write("-", r)
+    elif lv == "Low":
+        st.write("Koi suspicious pattern nahi mila.")
+    if lv == "Low":
+        st.info("Ye 100% guarantee nahi hai. Phir bhi OTP/PIN kabhi share na karein.")
+
+
+# ------------------------------------------------------------------
 # Sidebar
-st.sidebar.title("🛡️ Scam Shield")
-st.sidebar.write("Navigation")
-
-features = [
-    "Dashboard",
-    "SMS Scam Detection",
-    "Phishing Link Checker",
-    "Fake Bank Detection",
-    "Risk Score Meter",
-    "Scam Reporting",
-    "Safety Tips",
-    "AI Chatbot",
-    "Voice Message Scam Detector",
-    "Trusted Contacts Alert",
-    "Admin Login"
+# ------------------------------------------------------------------
+FEATURES = [
+    "Dashboard", "SMS Scam Detection", "Phishing Link Checker",
+    "Fake Bank Detection", "Risk Score Meter", "Scam Reporting",
+    "Safety Tips", "AI Chatbot", "Voice Message Scam Detector",
+    "Trusted Contacts Alert", "Admin Login",
 ]
 
-choice = st.sidebar.radio("Select Feature", features)
+st.sidebar.markdown("## 🛡️ Scam Shield")
+st.sidebar.markdown("### Navigation")
+menu = st.sidebar.radio("Select Feature", FEATURES)
 
-# Main Dashboard
-st.title("🛡️ AI SCAM SHIELD PK")
-st.write("Your Online Safety Assistant")
-
-if choice == "Dashboard":
+# ------------------------------------------------------------------
+# 1. Dashboard
+# ------------------------------------------------------------------
+if menu == "Dashboard":
     st.title("🛡️ AI Scam Shield PK")
+    st.header("Our Protection Services")
+    cards = [
+        "📩 SMS Scam Detection", "🛡️ Online Safety Tips",
+        "🔗 Phishing Link Checker", "🤖 AI Chatbot",
+        "🏦 Fake Bank Detection", "🎤 Voice Message Detector",
+        "📊 Risk Score Meter", "📞 Trusted Contacts",
+        "📝 Scam Reporting", "🔐 Admin Login",
+    ]
+    c1, c2 = st.columns(2)
+    for i, name in enumerate(cards):
+        with (c1 if i % 2 == 0 else c2):
+            st.markdown(f'<div class="feature-card">{name}</div>', unsafe_allow_html=True)
 
-    st.subheader("Welcome to Your Online Protection Dashboard")
+    st.header("Security Dashboard")
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Security Features", 10)
+    m2.metric("Protection", "Online Safety")
+    m3.metric("Status", "Active")
+    st.markdown('<div class="welcome-box">Welcome to AI Scam Shield PK! '
+                'Left sidebar se feature select karein.</div>', unsafe_allow_html=True)
 
-    st.write(
-        "Stay protected from online scams, phishing links "
-        "and fake banking messages."
-    )
-
-    st.divider()
-
-    col1, col2, col3 = st.columns(3)
-
-    with col1:
-        st.metric("Total Features", "10")
-
-    with col2:
-        st.metric("Protection System", "Active")
-
-    with col3:
-        st.metric("Security Status", "Ready")
-
-    st.divider()
-
-    st.subheader("Our Protection Services")
-
-    col1, col2 = st.columns(2)
-
-    with col1:
-        st.info("📩 SMS Scam Detection")
-        st.info("🔗 Phishing Link Checker")
-        st.info("🏦 Fake Bank Detection")
-        st.info("📊 Risk Score Meter")
-        st.info("📝 Scam Reporting")
-
-    with col2:
-        st.info("🛡️ Online Safety Tips")
-        st.info("🤖 AI Chatbot")
-        st.info("🎤 Voice Message Detector")
-        st.info("📞 Trusted Contacts")
-        st.info("🔐 Admin Login")
-
-    st.subheader("Security Dashboard")
-
-    col1, col2, col3 = st.columns(3)
-
-    col1.metric("Security Features", "10")
-    col2.metric("Protection", "Online Safety")
-    col3.metric("Status", "Active")
-
-    st.success("Welcome to AI Scam Shield PK!")
-
-    st.subheader("Protect Yourself from Online Scams")
-    st.write("Select a security feature from the sidebar.")
-
-elif choice == "SMS Scam Detection":
-
+# ------------------------------------------------------------------
+# 2. SMS Scam Detection
+# ------------------------------------------------------------------
+elif menu == "SMS Scam Detection":
     st.header("📩 SMS Scam Detection")
-
-    message = st.text_area(
-        "Enter suspicious message here:"
-    )
-
-    scam_words = [
-        "urgent", "winner", "prize",
-        "password", "otp", "bank",
-        "verify", "send money",
-        "account blocked", "free gift"
-    ]
-
-    if st.button("Check Message"):
-
-        if message.strip():
-
-            detected = [
-                word for word in scam_words
-                if word in message.lower()
-            ]
-
-            score = min(len(detected) * 2, 10)
-
-            st.subheader("Detection Result")
-
-            st.metric("Risk Score", f"{score}/10")
-
-            if score >= 6:
-                st.error("High Risk Scam Message!")
-            elif score >= 2:
-                st.warning("Suspicious Message!")
-            else:
-                st.success("No Scam Keywords Detected")
-
-            if detected:
-                st.write("Detected Keywords:", ", ".join(detected))
-
-            st.info(
-                "Never share your OTP, password or bank PIN."
-            )
-
+    msg = st.text_area("Paste the SMS / message here:", height=150)
+    if st.button("Analyze Message"):
+        if msg.strip():
+            score, reasons = analyze_text(msg)
+            show_result(score, reasons, "message")
         else:
-            st.warning("Please enter a message first.")
-elif choice == "Phishing Link Checker":
+            st.warning("Please enter a message.")
 
+# ------------------------------------------------------------------
+# 3. Phishing Link Checker
+# ------------------------------------------------------------------
+elif menu == "Phishing Link Checker":
     st.header("🔗 Phishing Link Checker")
-
     link = st.text_input("Enter suspicious website URL:")
-
     if st.button("Check Link"):
-
-        if link.strip():
-
-            suspicious_patterns = [
-                "bit.ly",
-                "tinyurl",
-                "free-gift",
-                "login-verify",
-                "account-update"
-            ]
-
-            found = [
-                word for word in suspicious_patterns
-                if word in link.lower()
-            ]
-
-            if found:
-                st.error("Suspicious Link Detected!")
-                st.write("Warning patterns:", ", ".join(found))
-            elif link.lower().startswith(("http://", "https://")):
-                st.success("No known suspicious patterns detected.")
-                st.info("This does not guarantee that the website is safe.")
-            else:
-                st.warning("Enter a valid URL starting with http:// or https://")
-
-        else:
+        if not link.strip():
             st.warning("Please enter a URL.")
-elif choice == "Fake Bank Detection":
+        elif not link.lower().strip().startswith(("http://", "https://")):
+            st.warning("Enter a valid URL starting with http:// or https://")
+        else:
+            score, reasons = analyze_url(link)
+            show_result(score, reasons, "link")
 
+# ------------------------------------------------------------------
+# 4. Fake Bank Detection
+# ------------------------------------------------------------------
+elif menu == "Fake Bank Detection":
     st.header("🏦 Fake Bank Detection")
+    tab1, tab2 = st.tabs(["Check Bank Message", "Check Email / Phone Number"])
 
-    message = st.text_area(
-        "Enter bank-related message:"
-    )
-
-    bank_words = [
-        "account blocked",
-        "bank account",
-        "verify your account",
-        "share otp",
-        "bank details",
-        "account suspended"
-    ]
-
-    if st.button("Check Bank Message"):
-
-        if message.strip():
-
-            detected = [
-                word for word in bank_words
-                if word in message.lower()
-            ]
-
-            if detected:
-                st.error("Warning! Suspicious Bank Message!")
-                st.write("Detected phrases:", ", ".join(detected))
+    with tab1:
+        msg = st.text_area("Paste the bank message:", height=150, key="bank_msg")
+        if st.button("Check Bank Message"):
+            if msg.strip():
+                score, reasons = analyze_text(msg)
+                banks = ["hbl", "ubl", "meezan", "allied", "alfalah", "mcb",
+                         "easypaisa", "jazzcash", "bank"]
+                if any(b in msg.lower() for b in banks) and score >= 20:
+                    score = min(score + 15, 100)
+                    reasons.append("Bank name used together with suspicious content")
+                show_result(score, reasons, "message")
             else:
-                st.success("No known suspicious bank phrases detected.")
-                st.info("Always verify through your bank's official channel.")
+                st.warning("Please enter a message.")
 
-        else:
-            st.warning("Please enter a message.")
-elif choice == "Risk Score Meter":
+    with tab2:
+        contact = st.text_input("Enter email or phone number:")
+        if st.button("Check Contact"):
+            c = contact.lower().strip()
+            if not c:
+                st.warning("Please enter an email or number.")
+            else:
+                score, reasons = 0, []
+                if "@" in c:
+                    domain = c.split("@")[-1]
+                    if domain in ["gmail.com", "yahoo.com", "hotmail.com", "outlook.com"]:
+                        score += 60
+                        reasons.append("Bank email free provider (gmail/yahoo) se aa rahi hai")
+                        if any(b in c for b in ["bank", "hbl", "meezan", "ubl", "support", "care", "alfalah"]):
+                            score += 30
+                            reasons.append("Bank/support ka naam personal email par")
+                    if any(domain.endswith(e) for e in SUSPICIOUS_EXT):
+                        score += 60
+                        reasons.append("Suspicious email domain")
+                elif re.fullmatch(r"(\+92|0)?3\d{2}-?\d{7}", c.replace(" ", "")):
+                    score += 70
+                    reasons.append("Personal mobile number, banks official helpline use karte hain")
+                else:
+                    reasons.append("Format pehchana nahi gaya")
+                show_result(min(score, 100), reasons, "contact")
 
+# ------------------------------------------------------------------
+# 5. Risk Score Meter
+# ------------------------------------------------------------------
+elif menu == "Risk Score Meter":
     st.header("📊 Risk Score Meter")
-
-    message = st.text_area("Enter a message to calculate risk:")
-
-    risk_words = [
-        "urgent", "winner", "prize",
-        "password", "otp", "bank",
-        "verify", "send money",
-        "account blocked", "free gift"
-    ]
-
+    st.write("Message, link ya dono daalein. Dono hon to combined risk nikalta hai.")
+    msg = st.text_area("Message (optional):", height=120)
+    url = st.text_input("Link (optional):")
     if st.button("Calculate Risk"):
-
-        if message.strip():
-
-            detected = [
-                word for word in risk_words
-                if word in message.lower()
-            ]
-
-            score = min(len(detected) * 2, 10)
-
-            st.metric("Risk Score", f"{score}/10")
-            st.progress(score / 10)
-
-            if score >= 6:
-                st.error("High Risk!")
-            elif score >= 2:
-                st.warning("Medium Risk!")
-            else:
-                st.success("Low Risk!")
-
-            st.write("Detected Keywords:", detected)
-
+        if msg.strip() or url.strip():
+            scores, reasons = [], []
+            if msg.strip():
+                s, r = analyze_text(msg)
+                scores.append(s)
+                reasons += r
+            if url.strip():
+                s, r = analyze_url(url)
+                scores.append(s)
+                reasons += r
+            total = min(max(scores) + (10 if len(scores) == 2 and min(scores) >= 30 else 0), 100)
+            show_result(total, reasons, "message")
         else:
-            st.warning("Please enter a message.")
-elif choice == "Scam Reporting":
+            st.warning("Message ya link me se kuch to daalo.")
 
-    st.header("🚨 Scam Reporting")
-
-    report = st.text_area(
-        "Describe the suspicious message or scam:"
-    )
-
-    if st.button("Submit Report"):
-
-        if report.strip():
-
-            with open("scam_reports.txt", "a", encoding="utf-8") as file:
-                file.write(report + "\n--------------------\n")
-
-            st.success("Your scam report has been saved!")
-elif choice == "AI Chatbot":
-
-    st.header("🤖 Scam Safety Chatbot")
-
-    user_question = st.text_input("Ask a question about online scams:")
-
-    if st.button("Get Answer"):
-
-        question = user_question.lower()
-
-        if "otp" in question:
-            st.info("Never share your OTP with anyone.")
-
-        elif "password" in question:
-            st.info("Never share your password. Use strong passwords.")
-
-        elif "link" in question:
-            st.info("Avoid clicking unknown or suspicious links.")
-
-        elif "bank" in question:
-            st.info("Contact your bank through its official helpline.")
-
-        elif "scam" in question:
-            st.info("Do not respond to suspicious messages. Report them.")
-
+# ------------------------------------------------------------------
+# 6. Scam Reporting
+# ------------------------------------------------------------------
+elif menu == "Scam Reporting":
+    st.header("📝 Scam Reporting")
+    with st.form("report_form"):
+        name = st.text_input("Your name (optional)")
+        stype = st.selectbox("Scam type", ["SMS Scam", "Phishing Link", "Fake Bank Call",
+                                           "Fake Job", "Fake Shopping", "Other"])
+        scammer = st.text_input("Scammer number / link / email")
+        details = st.text_area("What happened?")
+        submitted = st.form_submit_button("Submit Report")
+    if submitted:
+        if details.strip():
+            score, _ = analyze_text(details + " " + scammer)
+            row = pd.DataFrame([{
+                "time": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                "name": name or "Anonymous", "type": stype,
+                "scammer": scammer, "details": details, "risk_score": score,
+            }])
+            row.to_csv(REPORTS_FILE, mode="a", header=not os.path.exists(REPORTS_FILE), index=False)
+            st.success("Report save ho gayi. Shukriya!")
+            st.info("Official complaint ke liye FIA Cybercrime helpline: 1991")
         else:
-            st.warning("Sorry, I don't have an answer. Please ask about OTP, password, links, bank, or scams.")
-elif choice == "Voice Message Scam Detector":
+            st.warning("Please details likho.")
 
-    st.header("🎤 Voice Message Scam Detector")
-
-    st.write("Convert your voice message into text and paste it below.")
-
-    voice_text = st.text_area("Enter voice message text:")
-
-    if st.button("Check Voice Message"):
-
-        if voice_text.strip() == "":
-            st.warning("Please enter some text first.")
-
-        else:
-            keywords = ["otp", "password", "prize", "urgent",
-                        "bank", "send money", "account blocked"]
-
-            found = [word for word in keywords if word in voice_text.lower()]
-
-            if found:
-                st.error("⚠️ Suspicious Voice Message Detected!")
-                st.write("Risk keywords found:", ", ".join(found))
-            else:
-                st.success("No common scam keywords detected.")
-elif choice == "Trusted Contacts Alert":
-
-    st.header("📞 Trusted Contacts Alert")
-
-    st.write("Add a trusted contact for emergency scam alerts.")
-
-    contact_name = st.text_input("Contact Name")
-    contact_number = st.text_input("Contact Number")
-
-    if st.button("Save Contact"):
-
-        if contact_name.strip() and contact_number.strip():
-
-            st.success("Trusted Contact Added Successfully!")
-
-            st.write("Name:", contact_name)
-            st.write("Number:", contact_number)
-
-        else:
-            st.warning("Please enter both name and number.")
-elif choice == "Admin Login":
-
-    st.header("🔐 Admin Login")
-
-    username = st.text_input("Enter Username")
-    password = st.text_input("Enter Password", type="password")
-
-    if st.button("Login"):
-
-        if username == "admin" and password == "shield123":
-
-            st.success("Admin Login Successful!")
-
-            st.subheader("Welcome to Admin Panel")
-            st.write("AI Scam Shield PK System Status: Active")
-            st.write("All Features: Available")
-
-        else:
-            st.error("Invalid Username or Password!")
-elif choice == "Safety Tips":
-
+# ------------------------------------------------------------------
+# 7. Safety Tips
+# ------------------------------------------------------------------
+elif menu == "Safety Tips":
     st.header("🛡️ Online Safety Tips")
-
-    st.subheader("Stay Safe Online")
-
     tips = [
-        "Never share your OTP or password.",
-        "Do not click suspicious links.",
-        "Never share your bank PIN.",
-        "Verify messages through official sources.",
-        "Do not send money to unknown people.",
-        "Use strong and unique passwords.",
-        "Enable two-factor authentication.",
-        "Keep your apps updated."
+        "Apna OTP, PIN, CVV ya password kisi ke sath share na karein, bank bhi nahi poochta.",
+        "Unknown links par click na karein, pehle URL dhyan se dekhein.",
+        "Lottery/inam wale messages par yakeen na karein jab tak aap ne hissa na liya ho.",
+        "Online payment se pehle seller ko verify karein, Cash on Delivery behtar hai.",
+        "Job ke liye registration/security fee maangne wale fake hote hain.",
+        "Strong password rakhein (12+ characters, letters, numbers, symbols).",
+        "Two-factor authentication on rakhein.",
+        "Public WiFi par banking na karein.",
+        "Fraud ho jaye to foran bank ko call karein aur FIA Cybercrime (1991) ko report karein.",
     ]
-
     for i, tip in enumerate(tips, 1):
-        st.write(f"✅ {i}. {tip}")
+        st.markdown(f'<div class="feature-card" style="font-size:16px;">{i}. {tip}</div>',
+                    unsafe_allow_html=True)
 
-    st.success("Stay Alert and Stay Safe!")
-elif choice == "Safety Tips":
+# ------------------------------------------------------------------
+# 8. AI Chatbot (API key ki zaroorat nahi)
+# ------------------------------------------------------------------
+elif menu == "AI Chatbot":
+    st.header("🤖 AI Chatbot")
 
-    st.header("🛡️ Online Safety Tips")
+    def bot_reply(q):
+        ql = q.lower()
+        if any(w in ql for w in ["hack", "fake sms bana", "fake sms kaise", "scam kaise bana"]):
+            return "Maaf kijiye, main is mein madad nahi kar sakti. Main sirf scam se bachne mein madad karti hoon."
+        # agar user ne message/link paste kiya ho to usko analyze kar do
+        urls = re.findall(r"https?://\S+", ql)
+        if urls:
+            s, _ = analyze_url(urls[0])
+            return f"Is link ka risk score {s}% hai ({level(s)} risk). Zyada detail ke liye Phishing Link Checker use karein."
+        if any(w in ql for w in ["fraud ho gaya", "click kar diya", "link par click", "login ho gaya", "hack ho gaya"]):
+            return "Foran: 1) Bank/JazzCash/Easypaisa ko call karke account block karwayein 2) Passwords badlein 3) FIA (1991) ko report karein 4) Phone mein antivirus scan chalayein."
+        if any(w in ql for w in ["complaint", "report", "shikayat"]):
+            return "FIA Cybercrime helpline 1991 par call karein ya nr3c.gov.pk par complaint darj karein."
+        if "otp" in ql or "pin" in ql:
+            return "OTP/PIN kisi ke sath share na karein, bank kabhi ye nahi poochta. Call kaat dein aur bank ki official helpline par khud call karein."
+        if "phishing" in ql or "fake hai" in ql or "asli" in ql:
+            return "Link check karne ke liye: https na ho, .xyz/.top jaisi extension ho, spelling ghalat ho (paypa1) ya IP address ho to link fake ho sakta hai."
+        if "password" in ql:
+            return "Strong password: 12+ characters, capital/small letters, numbers aur symbols. Har account ka alag password rakhein."
+        if "wifi" in ql:
+            return "Public WiFi par banking na karein. Zaroorat ho to VPN use karein."
+        if "tips" in ql or "safe" in ql:
+            return "2FA on rakhein, unknown links na kholein, OTP/PIN share na karein, aur Safety Tips section dekhein."
+        if len(ql.split()) >= 5:
+            s, _ = analyze_text(q)
+            if s >= 30:
+                return f"Ye message {level(s)} risk lag raha hai (score {s}%). CNIC, PIN ya paisay kabhi na bhejein."
+        if any(w in ql for w in ["scam", "inam", "bisp", "lottery"]):
+            return "Ye scam lag raha hai. CNIC, PIN ya paisay kabhi na bhejein. SMS Scam Detection mein message paste karke check karein."
+        return "Main scam, phishing, OTP, bank fraud aur online safety ke baare mein madad kar sakti hoon. Apna sawal thoda detail mein poochein."
 
-    tips = [
-        "Never share your OTP or password.",
-        "Do not click suspicious links.",
-        "Never share your bank PIN.",
-        "Verify messages through official sources.",
-        "Do not send money to unknown people."
-    ]
+    if "chat" not in st.session_state:
+        st.session_state.chat = [("assistant", "Assalam o Alaikum! Main Scam Shield assistant hoon. Poochein kya poochna hai.")]
+    for role, text in st.session_state.chat:
+        with st.chat_message(role):
+            st.write(text)
+    q = st.chat_input("Apna sawal likhein...")
+    if q:
+        st.session_state.chat.append(("user", q))
+        st.session_state.chat.append(("assistant", bot_reply(q)))
+        st.rerun()
 
-    for tip in tips:
-        st.write("✅", tip)
+# ------------------------------------------------------------------
+# 9. Voice Message Scam Detector
+# ------------------------------------------------------------------
+elif menu == "Voice Message Scam Detector":
+    st.header("🎤 Voice Message Scam Detector")
+    st.write("Voice message sun kar jo bola gaya wo neeche likh do (transcript), phir check karo.")
+    audio = st.file_uploader("Voice message upload karein (optional)", type=["mp3", "wav", "ogg", "m4a"])
+    if audio:
+        st.audio(audio)
+    transcript = st.text_area("Voice message ka text:", height=150)
+    if st.button("Analyze Voice Message"):
+        if transcript.strip():
+            score, reasons = analyze_text(transcript)
+            show_result(score, reasons, "message")
+        else:
+            st.warning("Please transcript likho.")
 
-else:
-    st.header(choice)
-    st.info("This feature will be developed in the next steps.")
+# ------------------------------------------------------------------
+# 10. Trusted Contacts Alert
+# ------------------------------------------------------------------
+elif menu == "Trusted Contacts Alert":
+    st.header("📞 Trusted Contacts Alert")
+    with st.form("contact_form"):
+        cname = st.text_input("Contact name")
+        cnum = st.text_input("WhatsApp number (e.g. 923001234567)")
+        add = st.form_submit_button("Add Contact")
+    if add:
+        if cname.strip() and cnum.strip():
+            pd.DataFrame([{"name": cname, "number": cnum}]).to_csv(
+                CONTACTS_FILE, mode="a", header=not os.path.exists(CONTACTS_FILE), index=False)
+            st.success("Contact add ho gaya.")
+        else:
+            st.warning("Name aur number dono likho.")
+
+    if os.path.exists(CONTACTS_FILE):
+        df = pd.read_csv(CONTACTS_FILE, dtype=str)
+        st.subheader("Saved Contacts")
+        st.dataframe(df, use_container_width=True)
+        alert = st.text_area("Alert message:",
+                             "⚠️ Mujhe ek scam message/call aaya hai. Meri madad karein ya mujhse rabta karein.")
+        for _, r in df.iterrows():
+            link = f"https://wa.me/{r['number']}?text={quote(alert)}"
+            st.markdown(f"📲 [{r['name']} ko WhatsApp alert bhejein]({link})")
+    else:
+        st.info("Abhi koi contact save nahi hai.")
+
+# ------------------------------------------------------------------
+# 11. Admin Login
+# ------------------------------------------------------------------
+elif menu == "Admin Login":
+    st.header("🔐 Admin Login")
+    if st.session_state.get("admin"):
+        st.success("Logged in as Admin")
+        if os.path.exists(REPORTS_FILE):
+            df = pd.read_csv(REPORTS_FILE)
+            st.metric("Total Reports", len(df))
+            st.dataframe(df, use_container_width=True)
+            st.download_button("Download Reports CSV", df.to_csv(index=False),
+                               "scam_reports.csv", "text/csv")
+        else:
+            st.info("Abhi koi report nahi aayi.")
+        if st.button("Logout"):
+            st.session_state.admin = False
+            st.rerun()
+    else:
+        user = st.text_input("Username")
+        pwd = st.text_input("Password", type="password")
+        if st.button("Login"):
+            if user == ADMIN_USER and pwd == ADMIN_PASSWORD:
+                st.session_state.admin = True
+                st.rerun()
+            else:
+                st.error("Galat username ya password.")
