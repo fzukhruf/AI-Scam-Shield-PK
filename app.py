@@ -1,23 +1,5 @@
-import streamlit as st
-st.markdown("""
-<style>
-/* Feature cards ka text light karne ke liye */
-div.stButton > button,
-div.stButton > button p,
-div.stButton > button span,
-div.stButton > button div {
-    color: #FFFFFF !important;
-}
 
-/* Hover par thoda highlight */
-div.stButton > button:hover,
-div.stButton > button:hover p {
-    color: #FFFFFF !important;
-    border-color: #4DA3FF !important;
-}
-</style>
-""", unsafe_allow_html=True)
-import re
+          import re
 import os
 from datetime import datetime
 from urllib.parse import quote
@@ -130,6 +112,29 @@ SAFE_PHRASES = ["share na karein", "never share", "do not share",
 REAL_SIGNALS = ["deliver ho gaya", "dispatch ho gaya", "credit hue", "meeting",
                 "shukriya", "interview ka schedule", "cash on delivery",
                 "thank you", "aap ka order"]
+# Urdu script words (speech-to-text Urdu mein text deta hai)
+URDU_WORDS = {
+    "Asks for sensitive info (PIN/OTP/CNIC/card)": [
+        "او ٹی پی", "اوٹی پی", "پن کوڈ", "پن نمبر", "پاس ورڈ", "شناختی کارڈ",
+        "کارڈ نمبر", "اے ٹی ایم", "اکاؤنٹ نمبر", "سی وی وی"],
+    "Urgency / threat": [
+        "فوری", "فوراً", "فورا", "ابھی", "بلاک", "بند ہو", "گرفتاری",
+        "ورنہ", "منجمد", "آخری موقع"],
+    "Money demand": [
+        "جمع کرو", "جمع کروا", "فیس", "ایڈوانس", "ٹرانسفر", "ایزی پیسہ",
+        "جاز کیش", "پیسے بھیج", "ادائیگی"],
+    "Prize / lottery bait": [
+        "مبارک", "انعام", "لاٹری", "جیت", "بی آئی ایس پی"],
+    "Fake authority": [
+        "ایف آئی اے", "نادرا", "ہیڈ آفس", "نوٹس", "عدالت", "پولیس", "کے وائی سی"],
+    "Asks to click / login / verify": [
+        "لنک", "کلک", "لاگ ان", "تصدیق"],
+}
+for _k, _v in URDU_WORDS.items():
+    CATEGORIES[_k] = (CATEGORIES[_k][0], CATEGORIES[_k][1] + _v)
+SAFE_PHRASES += ["شیئر نہ کریں", "کسی کو نہ بتائیں", "ہیلپ لائن"]
+REAL_SIGNALS += ["میٹنگ", "شکریہ"]
+
 SUSPICIOUS_EXT = [".xyz", ".top", ".click", ".tk", ".gq", ".ml", ".cf", ".work", ".buzz", ".loan"]
 SHORTENERS = ["bit.ly", "tinyurl", "t.co", "goo.gl", "cutt.ly", "is.gd"]
 TRUSTED_DOMAINS = ["google.com", "wikipedia.org", "hbl.com", "daraz.pk", "amazon.com",
@@ -249,6 +254,42 @@ def show_result(score, reasons, kind="message"):
 # ------------------------------------------------------------------
 # Sidebar
 # ------------------------------------------------------------------
+def transcribe_audio(uploaded, lang_code):
+    """Voice file ko text mein badalta hai. Returns (text, error)."""
+    try:
+        import speech_recognition as sr
+    except ImportError:
+        return None, "SpeechRecognition install nahi hai. requirements.txt mein SpeechRecognition add karein."
+    import subprocess
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as d:
+        ext = uploaded.name.rsplit(".", 1)[-1].lower()
+        src = os.path.join(d, "input." + ext)
+        dst = os.path.join(d, "output.wav")
+        with open(src, "wb") as f:
+            f.write(uploaded.getvalue())
+        try:
+            subprocess.run(["ffmpeg", "-y", "-i", src, "-ar", "16000", "-ac", "1", dst],
+                           check=True, capture_output=True, timeout=120)
+        except FileNotFoundError:
+            return None, "ffmpeg install nahi hai (online app ke liye packages.txt mein ffmpeg likhein)."
+        except Exception:
+            return None, "Audio file convert nahi ho saki. Doosri file try karein."
+
+        recognizer = sr.Recognizer()
+        try:
+            with sr.AudioFile(dst) as source:
+                audio_data = recognizer.record(source)
+            return recognizer.recognize_google(audio_data, language=lang_code), None
+        except sr.UnknownValueError:
+            return None, "Awaz samajh nahi aayi. Saaf awaz wali recording try karein ya text khud likhein."
+        except sr.RequestError:
+            return None, "Speech service se connection nahi hua. Internet check karein."
+        except Exception as e:
+            return None, f"Error: {e}"
+
+
 FEATURES = [
     "Dashboard", "SMS Scam Detection", "Phishing Link Checker",
     "Fake Bank Detection", "Risk Score Meter", "Scam Reporting",
@@ -439,7 +480,9 @@ elif menu == "AI Chatbot":
 
     def bot_reply(q):
         ql = q.lower()
-        if any(w in ql for w in ["hack", "fake sms bana", "fake sms kaise", "scam kaise bana"]):
+        if any(w in ql for w in ["hack karna", "hacking", "how to hack", "ka account hack",
+                                 "ka bank account hack", "fake sms bana", "fake sms kaise",
+                                 "scam kaise bana"]):
             return "Maaf kijiye, main is mein madad nahi kar sakti. Main sirf scam se bachne mein madad karti hoon."
         # agar user ne message/link paste kiya ho to usko analyze kar do
         urls = re.findall(r"https?://\S+", ql)
@@ -450,7 +493,7 @@ elif menu == "AI Chatbot":
             return "Foran: 1) Bank/JazzCash/Easypaisa ko call karke account block karwayein 2) Passwords badlein 3) FIA (1991) ko report karein 4) Phone mein antivirus scan chalayein."
         if any(w in ql for w in ["complaint", "report", "shikayat"]):
             return "FIA Cybercrime helpline 1991 par call karein ya nr3c.gov.pk par complaint darj karein."
-        if "otp" in ql or "pin" in ql:
+        if re.search(r"\b(otp|pin)\b", ql):
             return "OTP/PIN kisi ke sath share na karein, bank kabhi ye nahi poochta. Call kaat dein aur bank ki official helpline par khud call karein."
         if "phishing" in ql or "fake hai" in ql or "asli" in ql:
             return "Link check karne ke liye: https na ho, .xyz/.top jaisi extension ho, spelling ghalat ho (paypa1) ya IP address ho to link fake ho sakta hai."
@@ -484,11 +527,24 @@ elif menu == "AI Chatbot":
 # ------------------------------------------------------------------
 elif menu == "Voice Message Scam Detector":
     st.header("🎤 Voice Message Scam Detector")
-    st.write("Voice message sun kar jo bola gaya wo neeche likh do (transcript), phir check karo.")
-    audio = st.file_uploader("Voice message upload karein (optional)", type=["mp3", "wav", "ogg", "m4a"])
+    st.write("Voice message upload karein, **Convert Voice to Text** dabayein, phir **Analyze** dabayein. "
+             "Text galat ho to khud theek bhi kar sakti hain.")
+    LANGS = {"Urdu (ur-PK)": "ur-PK", "English / Roman Urdu (en-US)": "en-US"}
+    lang_name = st.selectbox("Recording ki language", list(LANGS.keys()))
+    audio = st.file_uploader("Voice message upload karein", type=["mp3", "wav", "ogg", "m4a"])
+    st.session_state.setdefault("voice_text", "")
     if audio:
         st.audio(audio)
-    transcript = st.text_area("Voice message ka text:", height=150)
+        if st.button("🎙️ Convert Voice to Text"):
+            with st.spinner("Awaz ko text mein badal raha hoon..."):
+                text, err = transcribe_audio(audio, LANGS[lang_name])
+            if text:
+                st.session_state["voice_text"] = text
+                st.success("Text ban gaya. Neeche check karein.")
+            else:
+                st.warning(err)
+    transcript = st.text_area("Voice message ka text (edit kar sakti hain):",
+                              height=150, key="voice_text")
     if st.button("Analyze Voice Message"):
         if transcript.strip():
             score, reasons = analyze_text(transcript)
