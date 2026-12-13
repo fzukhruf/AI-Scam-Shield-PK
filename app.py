@@ -48,6 +48,19 @@ st.markdown("""
 }
 .stApp .welcome-box, .stApp .welcome-box * { color: #BBF7D0 !important; }
 
+/* Alert boxes (warning/error/success/info): light background + dark readable text */
+[data-testid="stAlert"] {
+    background: #FEF3C7 !important; border: 1px solid #FCD34D !important;
+    border-radius: 10px !important;
+}
+[data-testid="stAlert"]:has([data-testid="stAlertContentError"]) {
+    background: #FEE2E2 !important; border-color: #FCA5A5 !important; }
+[data-testid="stAlert"]:has([data-testid="stAlertContentSuccess"]) {
+    background: #DCFCE7 !important; border-color: #86EFAC !important; }
+[data-testid="stAlert"]:has([data-testid="stAlertContentInfo"]) {
+    background: #DBEAFE !important; border-color: #93C5FD !important; }
+[data-testid="stAlert"], [data-testid="stAlert"] * { color: #1E293B !important; }
+
 /* Inputs */
 .stTextInput input, .stTextArea textarea {
     background: #FFFFFF !important; color: #1E293B !important;
@@ -253,6 +266,15 @@ def show_result(score, reasons, kind="message"):
 # ------------------------------------------------------------------
 # Sidebar
 # ------------------------------------------------------------------
+def note(msg, kind="warn"):
+    """Hamesha saaf parhne wala message box (dark/light theme dono mein)."""
+    colors = {"warn": ("#FEF3C7", "#92400E"), "error": ("#FEE2E2", "#991B1B"),
+              "ok": ("#DCFCE7", "#166534"), "info": ("#DBEAFE", "#1E40AF")}
+    bg, fg = colors[kind]
+    st.markdown(f'<div style="background:{bg};color:{fg};padding:14px 18px;border-radius:10px;'
+                f'font-weight:500;margin:8px 0;">{msg}</div>', unsafe_allow_html=True)
+
+
 def transcribe_audio(uploaded, lang_code):
     """Voice file ko text mein badalta hai. Returns (text, error)."""
     try:
@@ -539,9 +561,9 @@ elif menu == "Voice Message Scam Detector":
                 text, err = transcribe_audio(audio, LANGS[lang_name])
             if text:
                 st.session_state["voice_text"] = text
-                st.success("Text ban gaya. Neeche check karein.")
+                note("✅ Text ban gaya. Neeche check karein, phir Analyze dabayein.", "ok")
             else:
-                st.warning(err)
+                note("⚠️ " + err, "error")
     transcript = st.text_area("Voice message ka text (edit kar sakti hain):",
                               height=150, key="voice_text")
     if st.button("Analyze Voice Message"):
@@ -549,7 +571,7 @@ elif menu == "Voice Message Scam Detector":
             score, reasons = analyze_text(transcript)
             show_result(score, reasons, "message")
         else:
-            st.warning("Please transcript likho.")
+            note("⚠️ Text box khali hai. Pehle <b>Convert Voice to Text</b> dabayein ya text khud likhein.", "warn")
 
 # ------------------------------------------------------------------
 # 10. Trusted Contacts Alert
