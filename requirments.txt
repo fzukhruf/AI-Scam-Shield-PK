@@ -1,4 +1,4 @@
 streamlit
-pandas
+audio speech recognition
 SpeechRecognition
 audioop-lts; python_version >= "3.13"
