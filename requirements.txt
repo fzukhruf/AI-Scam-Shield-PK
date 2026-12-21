@@ -2,3 +2,5 @@ streamlit
 pandas
 SpeechRecognition
 audioop-lts; python_version >= "3.13"
+fastapi
+uvicorn
