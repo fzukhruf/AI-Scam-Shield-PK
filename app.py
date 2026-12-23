@@ -11,7 +11,7 @@ st.set_page_config(page_title="Scam Shield", page_icon="🛡️", layout="wide")
 REPORTS_FILE = "scam_reports.csv"
 CONTACTS_FILE = "trusted_contacts.csv"
 ADMIN_USER = "admin"
-ADMIN_PASSWORD =st.secrets["ADMIN_PASSWORD"]  # apna password yahan badal lo
+ADMIN_PASSWORD = "admin123"  # apna password yahan badal lo
 
 # ------------------------------------------------------------------
 # CSS: original look (light page, light sidebar, dark navy cards, light text)
@@ -483,7 +483,7 @@ elif menu == "Admin Login":
         user = st.text_input("Username")
         pwd = st.text_input("Password", type="password")
         if st.button("Login"):
-            if user == ADMIN_USER and pwd ==st.secrets["ADMIN_PASSWORD"]
+            if user == ADMIN_USER and pwd == ADMIN_PASSWORD:
                 st.session_state.admin = True
                 st.rerun()
             else:
